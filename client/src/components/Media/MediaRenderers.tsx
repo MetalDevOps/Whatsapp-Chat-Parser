@@ -1,0 +1,139 @@
+import { useEffect, useCallback } from 'react';
+import { mediaUrl } from '../../api/client';
+import { AudioPlayerCustom } from './AudioPlayerCustom';
+import { VideoPlayerCustom } from './VideoPlayerCustom';
+import { CloseIcon } from '../Icons';
+
+interface MediaProps {
+  chatId: number;
+  filename: string;
+  mediaType: string;
+  onImageClick?: (src: string) => void;
+}
+
+export function MediaContent({ chatId, filename, mediaType, onImageClick }: MediaProps) {
+  const src = mediaUrl(chatId, filename);
+
+  if (mediaType === 'sticker') {
+    return <StickerViewer src={src} />;
+  }
+  if (mediaType === 'photo' || mediaType === 'gif') {
+    return <ImageViewer src={src} onClick={() => onImageClick?.(src)} />;
+  }
+  if (mediaType === 'video') {
+    return <VideoPlayer src={src} />;
+  }
+  if (mediaType === 'audio') {
+    return <AudioPlayerCustom src={src} />;
+  }
+
+  return <div className="media-fallback">{filename}</div>;
+}
+
+function ImageViewer({ src, onClick }: { src: string; onClick?: () => void }) {
+  return (
+    <img
+      src={src}
+      className="media-image"
+      loading="lazy"
+      onClick={onClick}
+      style={{ cursor: 'pointer', maxWidth: '100%', borderRadius: 6, marginBottom: 4 }}
+    />
+  );
+}
+
+function StickerViewer({ src }: { src: string }) {
+  return (
+    <img
+      src={src}
+      className="media-sticker"
+      loading="lazy"
+      style={{ maxWidth: 180, maxHeight: 180, background: 'transparent' }}
+    />
+  );
+}
+
+function VideoPlayer({ src }: { src: string }) {
+  return <VideoPlayerCustom src={src} />;
+}
+
+interface LightboxProps {
+  src: string;
+  onClose: () => void;
+  /** All navigable image URLs, in display order */
+  images?: string[];
+  onNavigate?: (src: string) => void;
+}
+
+export function Lightbox({ src, onClose, images, onNavigate }: LightboxProps) {
+  const currentIndex = images ? images.indexOf(src) : -1;
+  const hasPrev = currentIndex > 0;
+  const hasNext = images ? currentIndex < images.length - 1 : false;
+
+  const goPrev = useCallback(() => {
+    if (hasPrev && images && onNavigate) {
+      onNavigate(images[currentIndex - 1]);
+    }
+  }, [hasPrev, images, onNavigate, currentIndex]);
+
+  const goNext = useCallback(() => {
+    if (hasNext && images && onNavigate) {
+      onNavigate(images[currentIndex + 1]);
+    }
+  }, [hasNext, images, onNavigate, currentIndex]);
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowLeft') goPrev();
+      if (e.key === 'ArrowRight') goNext();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [onClose, goPrev, goNext]);
+
+  const counter = images && images.length > 1
+    ? `${currentIndex + 1} / ${images.length}`
+    : null;
+
+  return (
+    <div className="lightbox-overlay" onClick={onClose}>
+      {/* Top bar */}
+      <div className="lightbox-topbar" onClick={e => e.stopPropagation()}>
+        {counter && <span className="lightbox-counter">{counter}</span>}
+        <button className="lightbox-close" onClick={onClose} title="Fechar (Esc)">
+          <CloseIcon size={24} />
+        </button>
+      </div>
+
+      {/* Previous */}
+      {hasPrev && (
+        <button
+          className="lightbox-nav lightbox-nav-prev"
+          onClick={e => { e.stopPropagation(); goPrev(); }}
+          title="Anterior"
+        >
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+        </button>
+      )}
+
+      {/* Image */}
+      <img src={src} className="lightbox-image" onClick={e => e.stopPropagation()} />
+
+      {/* Next */}
+      {hasNext && (
+        <button
+          className="lightbox-nav lightbox-nav-next"
+          onClick={e => { e.stopPropagation(); goNext(); }}
+          title="Proxima"
+        >
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+        </button>
+      )}
+    </div>
+  );
+}
