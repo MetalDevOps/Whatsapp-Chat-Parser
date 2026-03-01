@@ -36,7 +36,7 @@ body {
   line-height: 1.5;
 }
 
-#root { min-height: 100dvh; overflow: hidden; }
+#root { min-height: 100dvh; overflow: hidden; isolation: isolate; }
 body, .app-layout { min-height: 100dvh; height: 100dvh; }
 
 ::-webkit-scrollbar { width: 7px; height: 7px; }
