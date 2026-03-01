@@ -27,7 +27,7 @@ Visualizador de conversas do WhatsApp com interface inspirada no app original. I
 
 ## Pré-requisitos
 
-- Node.js 20+
+- Node.js v22.22+
 - npm
 
 ## Setup
