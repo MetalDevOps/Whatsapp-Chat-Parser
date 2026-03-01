@@ -8,6 +8,7 @@ interface Props {
   isFirst: boolean;
   chatId: number;
   onImageClick: (src: string) => void;
+  onVideoExpand: (src: string) => void;
   onToggleStar: (messageId: number, nextStarred: boolean) => Promise<boolean> | void;
   searchQuery?: string;
 }
@@ -43,7 +44,7 @@ function formatContent(text: string, searchQuery?: string): string {
   return html;
 }
 
-export function MessageBubble({ msg, isFirst, chatId, onImageClick, onToggleStar, searchQuery }: Props) {
+export function MessageBubble({ msg, isFirst, chatId, onImageClick, onVideoExpand, onToggleStar, searchQuery }: Props) {
   if (msg.is_system) {
     return <div className="system-msg">{msg.content}</div>;
   }
@@ -70,6 +71,7 @@ export function MessageBubble({ msg, isFirst, chatId, onImageClick, onToggleStar
             filename={msg.media_filename!}
             mediaType={msg.media_type!}
             onImageClick={onImageClick}
+            onVideoExpand={onVideoExpand}
           />
         )}
         {/* Don't show text content for pure media attachment markers */}

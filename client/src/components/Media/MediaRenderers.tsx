@@ -10,9 +10,10 @@ interface MediaProps {
   filename: string;
   mediaType: string;
   onImageClick?: (src: string) => void;
+  onVideoExpand?: (src: string) => void;
 }
 
-export function MediaContent({ chatId, filename, mediaType, onImageClick }: MediaProps) {
+export function MediaContent({ chatId, filename, mediaType, onImageClick, onVideoExpand }: MediaProps) {
   const src = mediaUrl(chatId, filename);
 
   if (mediaType === 'sticker') {
@@ -22,7 +23,7 @@ export function MediaContent({ chatId, filename, mediaType, onImageClick }: Medi
     return <ImageViewer src={src} onClick={() => onImageClick?.(src)} />;
   }
   if (mediaType === 'video') {
-    return <VideoPlayer src={src} />;
+    return <VideoPlayerCustom src={src} onExpand={onVideoExpand} />;
   }
   if (mediaType === 'audio') {
     return <AudioPlayerCustom src={src} />;
@@ -54,14 +55,11 @@ function StickerViewer({ src }: { src: string }) {
   );
 }
 
-function VideoPlayer({ src }: { src: string }) {
-  return <VideoPlayerCustom src={src} />;
-}
+/* ── Image Lightbox ── */
 
 interface LightboxProps {
   src: string;
   onClose: () => void;
-  /** All navigable image URLs, in display order */
   images?: string[];
   onNavigate?: (src: string) => void;
 }
@@ -99,7 +97,6 @@ export function Lightbox({ src, onClose, images, onNavigate }: LightboxProps) {
 
   return createPortal(
     <div className="lightbox-overlay" onClick={onClose}>
-      {/* Top bar */}
       <div className="lightbox-topbar" onClick={e => e.stopPropagation()}>
         {counter && <span className="lightbox-counter">{counter}</span>}
         <button className="lightbox-close" onClick={onClose} title="Fechar (Esc)">
@@ -107,7 +104,6 @@ export function Lightbox({ src, onClose, images, onNavigate }: LightboxProps) {
         </button>
       </div>
 
-      {/* Previous */}
       {hasPrev && (
         <button
           className="lightbox-nav lightbox-nav-prev"
@@ -120,10 +116,8 @@ export function Lightbox({ src, onClose, images, onNavigate }: LightboxProps) {
         </button>
       )}
 
-      {/* Image */}
       <img src={src} className="lightbox-image" onClick={e => e.stopPropagation()} />
 
-      {/* Next */}
       {hasNext && (
         <button
           className="lightbox-nav lightbox-nav-next"
@@ -135,6 +129,38 @@ export function Lightbox({ src, onClose, images, onNavigate }: LightboxProps) {
           </svg>
         </button>
       )}
+    </div>,
+    document.body,
+  );
+}
+
+/* ── Video Lightbox ── */
+
+interface VideoLightboxProps {
+  src: string;
+  onClose: () => void;
+}
+
+export function VideoLightbox({ src, onClose }: VideoLightboxProps) {
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div className="lightbox-overlay" onClick={onClose}>
+      <div className="lightbox-topbar" onClick={e => e.stopPropagation()}>
+        <button className="lightbox-close" onClick={onClose} title="Fechar (Esc)">
+          <CloseIcon size={24} />
+        </button>
+      </div>
+
+      <div className="video-lightbox-content" onClick={e => e.stopPropagation()}>
+        <VideoPlayerCustom key={src} src={src} />
+      </div>
     </div>,
     document.body,
   );

@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { getChatMedia, mediaUrl, type MediaItem } from '../../api/client';
 import { CloseIcon, GoToMessageIcon, PlayIcon } from '../Icons';
 import { AudioPlayerCustom } from '../Media/AudioPlayerCustom';
@@ -273,9 +274,9 @@ function VideoLightbox({ src, videos, onNavigate, onClose }: {
     ? `${currentIndex + 1} / ${videos.length}`
     : null;
 
-  return (
-    <div className="video-lightbox-overlay" onClick={onClose}>
-      <div className="video-lightbox-topbar" onClick={e => e.stopPropagation()}>
+  return createPortal(
+    <div className="lightbox-overlay" onClick={onClose}>
+      <div className="lightbox-topbar" onClick={e => e.stopPropagation()}>
         {counter && <span className="lightbox-counter">{counter}</span>}
         <button className="lightbox-close" onClick={onClose} title="Fechar (Esc)">
           <CloseIcon size={24} />
@@ -309,6 +310,7 @@ function VideoLightbox({ src, videos, onNavigate, onClose }: {
           </svg>
         </button>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }

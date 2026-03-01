@@ -4,6 +4,7 @@ import { PlayIcon, PauseIcon, FullscreenIcon, VolumeIcon, VolumeMuteIcon } from 
 interface Props {
   src: string;
   compact?: boolean;
+  onExpand?: (src: string) => void;
 }
 
 function formatDuration(seconds: number): string {
@@ -13,7 +14,7 @@ function formatDuration(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export function VideoPlayerCustom({ src, compact }: Props) {
+export function VideoPlayerCustom({ src, compact, onExpand }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -96,13 +97,19 @@ export function VideoPlayerCustom({ src, compact }: Props) {
     setMuted(video.muted);
   }, []);
 
-  const handleFullscreen = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.requestFullscreen) {
-      void video.requestFullscreen();
+  const handleExpand = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (onExpand) {
+      videoRef.current?.pause();
+      onExpand(src);
+    } else {
+      // Fallback to native fullscreen if no onExpand handler
+      const video = videoRef.current;
+      if (video?.requestFullscreen) {
+        void video.requestFullscreen();
+      }
     }
-  }, []);
+  }, [onExpand, src]);
 
   const handleContainerClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -150,12 +157,9 @@ export function VideoPlayerCustom({ src, compact }: Props) {
         </div>
       )}
 
-      {/* Controls bar */}
+      {/* Controls bar — progress on top, buttons below */}
       {started && (
         <div className={`video-controls${controlsVisible ? ' visible' : ''}`}>
-          <button className="video-ctrl-btn" onClick={(e) => { e.stopPropagation(); togglePlay(); }} type="button">
-            {playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
-          </button>
           <div className="video-progress-wrapper">
             <input
               type="range"
@@ -169,15 +173,22 @@ export function VideoPlayerCustom({ src, compact }: Props) {
               style={{ '--progress': `${progress}%` } as React.CSSProperties}
             />
           </div>
-          <span className="video-time">
-            {formatDuration(currentTime)} / {formatDuration(duration)}
-          </span>
-          <button className="video-ctrl-btn" onClick={(e) => { e.stopPropagation(); toggleMute(); }} type="button">
-            {muted ? <VolumeMuteIcon size={16} /> : <VolumeIcon size={16} />}
-          </button>
-          <button className="video-ctrl-btn" onClick={(e) => { e.stopPropagation(); handleFullscreen(); }} type="button">
-            <FullscreenIcon size={16} />
-          </button>
+          <div className="video-controls-row">
+            <button className="video-ctrl-btn" onClick={(e) => { e.stopPropagation(); togglePlay(); }} type="button">
+              {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+            </button>
+            <span className="video-time">
+              {formatDuration(currentTime)} / {formatDuration(duration)}
+            </span>
+            <div className="video-controls-right">
+              <button className="video-ctrl-btn" onClick={(e) => { e.stopPropagation(); toggleMute(); }} type="button">
+                {muted ? <VolumeMuteIcon size={18} /> : <VolumeIcon size={18} />}
+              </button>
+              <button className="video-ctrl-btn" onClick={handleExpand} type="button" title="Expandir">
+                <FullscreenIcon size={18} />
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

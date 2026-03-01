@@ -10,6 +10,7 @@ interface Props {
   loading: boolean;
   onLoadOlder: () => void;
   onImageClick: (src: string) => void;
+  onVideoExpand: (src: string) => void;
   onToggleStar: (messageId: number, nextStarred: boolean) => Promise<boolean> | void;
   jumpToTopSignal: number;
   searchQuery?: string;
@@ -27,6 +28,7 @@ export function MessageList({
   loading,
   onLoadOlder,
   onImageClick,
+  onVideoExpand,
   onToggleStar,
   jumpToTopSignal,
   searchQuery,
@@ -152,6 +154,7 @@ export function MessageList({
                 isFirst={!!isFirst}
                 chatId={chatId}
                 onImageClick={onImageClick}
+                onVideoExpand={onVideoExpand}
                 onToggleStar={onToggleStar}
                 searchQuery={searchQuery}
               />

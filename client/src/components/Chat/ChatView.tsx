@@ -15,7 +15,7 @@ import { MessageList } from './MessageList';
 import { MediaPanel } from './MediaPanel';
 import { StarredPanel } from './StarredPanel';
 import { TimeNavigatorPanel } from './TimeNavigatorPanel';
-import { Lightbox } from '../Media/MediaRenderers';
+import { Lightbox, VideoLightbox } from '../Media/MediaRenderers';
 import { Avatar } from '../Avatar';
 import {
   MediaIcon,
@@ -65,6 +65,7 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
   const [starredRefreshKey, setStarredRefreshKey] = useState(0);
   const [jumpToTopSignal, setJumpToTopSignal] = useState(0);
   const [highlightSortOrder, setHighlightSortOrder] = useState<number | null>(null);
+  const [videoLightboxSrc, setVideoLightboxSrc] = useState<string | null>(null);
 
   const timeline = useTimeline({
     chatId: chat.id,
@@ -233,6 +234,7 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
           loading={loading}
           onLoadOlder={() => loadOlder(search)}
           onImageClick={openLightbox}
+          onVideoExpand={setVideoLightboxSrc}
           onToggleStar={handleToggleStar}
           jumpToTopSignal={jumpToTopSignal}
           searchQuery={search.length >= 2 ? search : undefined}
@@ -245,6 +247,13 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
             onClose={closeLightbox}
             images={allImageUrls}
             onNavigate={openLightbox}
+          />
+        )}
+
+        {videoLightboxSrc && (
+          <VideoLightbox
+            src={videoLightboxSrc}
+            onClose={() => setVideoLightboxSrc(null)}
           />
         )}
       </main>
