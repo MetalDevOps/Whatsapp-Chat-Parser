@@ -144,8 +144,19 @@ router.get('/:id/messages', (req, res) => {
   const whereParams: Array<number | string> = [chatId];
 
   if (search) {
-    whereParts.push('m.content LIKE ?');
-    whereParams.push(`%${search}%`);
+    // Use FTS5 for full-text search when available, fallback to LIKE
+    const ftsExists = db.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='messages_fts'"
+    ).get();
+    if (ftsExists) {
+      // Escape FTS5 special characters and use prefix matching
+      const ftsQuery = search.replace(/['"*()]/g, ' ').trim().split(/\s+/).filter(Boolean).map(t => `"${t}"*`).join(' ');
+      whereParts.push('m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)');
+      whereParams.push(ftsQuery);
+    } else {
+      whereParts.push('m.content LIKE ?');
+      whereParams.push(`%${search}%`);
+    }
   }
   if (startDate) {
     whereParts.push('m.timestamp >= ?');
@@ -227,6 +238,8 @@ router.get('/:id/media', (req, res) => {
   const db = getDb();
   const chatId = Number(req.params.id);
   const type = (req.query.type as string) || '';
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const limit = Math.min(Math.max(1, Number(req.query.limit) || 50), 200);
 
   const chat = db.prepare('SELECT id FROM chats WHERE id = ?').get(chatId);
   if (!chat) {
@@ -234,24 +247,37 @@ router.get('/:id/media', (req, res) => {
     return;
   }
 
-  let query = `
-    SELECT med.id, med.original_filename, med.media_type, med.mime_type, med.file_size,
-      (SELECT m.id FROM messages m WHERE m.media_id = med.id LIMIT 1) as message_id,
-      (SELECT m.sort_order FROM messages m WHERE m.media_id = med.id LIMIT 1) as message_sort_order
-    FROM media med
-    WHERE med.chat_id = ?
-  `;
+  const whereParts = ['med.chat_id = ?'];
   const params: any[] = [chatId];
 
   if (type) {
-    query += ' AND med.media_type = ?';
+    whereParts.push('med.media_type = ?');
     params.push(type);
   }
 
-  query += ' ORDER BY med.id ASC';
+  const whereSql = whereParts.join(' AND ');
 
-  const media = db.prepare(query).all(...params);
-  res.json(media);
+  const total = (db.prepare(
+    `SELECT COUNT(*) as count FROM media med WHERE ${whereSql}`
+  ).get(...params) as any).count as number;
+
+  const media = db.prepare(`
+    SELECT med.id, med.original_filename, med.media_type, med.mime_type, med.file_size,
+      m.id as message_id, m.sort_order as message_sort_order
+    FROM media med
+    LEFT JOIN messages m ON m.media_id = med.id
+    WHERE ${whereSql}
+    ORDER BY med.id ASC
+    LIMIT ? OFFSET ?
+  `).all(...params, limit, offset);
+
+  res.json({
+    media,
+    total,
+    offset,
+    limit,
+    hasMore: offset + limit < total,
+  });
 });
 
 export default router;

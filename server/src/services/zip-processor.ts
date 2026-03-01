@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { Open } from 'unzipper';
 import { getDb } from '../db/connection.js';
 import { parseChat } from './parser.js';
@@ -8,6 +9,31 @@ import { normalizeTextEncoding } from '../utils/text-encoding.js';
 
 function buildDedupKey(timestamp: string, sender: string | null, content: string): string {
   return `${timestamp}|${sender ?? ''}|${content.slice(0, 100)}`;
+}
+
+function buildDedupHash(timestamp: string, sender: string | null, content: string): string {
+  const input = `${timestamp}|${sender ?? ''}|${content}`;
+  return crypto.createHash('sha256').update(input).digest('hex').slice(0, 16);
+}
+
+// Lock map to prevent concurrent processing of the same chat
+const chatLocks = new Map<string, Promise<void>>();
+
+async function withChatLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+  // Wait for existing lock if any
+  const existing = chatLocks.get(lockKey);
+  if (existing) await existing;
+
+  let resolve: () => void;
+  const lock = new Promise<void>((r) => { resolve = r; });
+  chatLocks.set(lockKey, lock);
+
+  try {
+    return await fn();
+  } finally {
+    resolve!();
+    chatLocks.delete(lockKey);
+  }
 }
 
 export interface CheckZipResult {
@@ -89,54 +115,58 @@ export async function processZip(zipPath: string, originalFilename: string, myNa
     .replace(/^WhatsApp Chat\s*-\s*/i, '')
     .trim() || 'Chat';
 
-  // Open ZIP
-  const directory = await Open.file(zipPath);
-  const files = directory.files;
+  const lockKey = `${chatName}:${safeMyName}`;
 
-  // Find _chat.txt
-  const chatFile = files.find(f =>
-    f.path.toLowerCase().endsWith('.txt') && !f.path.startsWith('__MACOSX')
-  );
+  return withChatLock(lockKey, async () => {
+    // Open ZIP
+    const directory = await Open.file(zipPath);
+    const files = directory.files;
 
-  if (!chatFile) {
-    throw new Error('No .txt chat file found in ZIP');
-  }
+    // Find _chat.txt
+    const chatFile = files.find(f =>
+      f.path.toLowerCase().endsWith('.txt') && !f.path.startsWith('__MACOSX')
+    );
 
-  // Read chat text
-  const chatBuffer = await chatFile.buffer();
-  const chatText = chatBuffer.toString('utf-8');
+    if (!chatFile) {
+      throw new Error('No .txt chat file found in ZIP');
+    }
 
-  // Parse messages
-  const { messages, contactName } = parseChat(chatText, safeMyName);
+    // Read chat text
+    const chatBuffer = await chatFile.buffer();
+    const chatText = chatBuffer.toString('utf-8');
 
-  if (messages.length === 0) {
-    throw new Error('No messages could be parsed from the chat file');
-  }
+    // Parse messages
+    const { messages, contactName } = parseChat(chatText, safeMyName);
 
-  // Check for existing chat (merge mode)
-  const existingChat = db.prepare(
-    'SELECT id FROM chats WHERE name = ? AND my_name = ?'
-  ).get(chatName, safeMyName) as { id: number } | undefined;
+    if (messages.length === 0) {
+      throw new Error('No messages could be parsed from the chat file');
+    }
 
-  const mediaFiles = files.filter(f =>
-    !f.path.toLowerCase().endsWith('.txt') &&
-    !f.path.startsWith('__MACOSX') &&
-    f.type === 'File'
-  );
+    // Check for existing chat (merge mode)
+    const existingChat = db.prepare(
+      'SELECT id FROM chats WHERE name = ? AND my_name = ?'
+    ).get(chatName, safeMyName) as { id: number } | undefined;
 
-  let chatId: number;
+    const mediaFiles = files.filter(f =>
+      !f.path.toLowerCase().endsWith('.txt') &&
+      !f.path.startsWith('__MACOSX') &&
+      f.type === 'File'
+    );
 
-  if (existingChat) {
-    chatId = existingChat.id;
-    await mergeIntoExistingChat(db, chatId, messages, mediaFiles, safeOriginalFilename);
-  } else {
-    chatId = await createNewChat(db, chatName, contactName, safeMyName, safeOriginalFilename, messages, mediaFiles);
-  }
+    let chatId: number;
 
-  // Cleanup temp file
-  try { fs.unlinkSync(zipPath); } catch { /* ignore */ }
+    if (existingChat) {
+      chatId = existingChat.id;
+      await mergeIntoExistingChat(db, chatId, messages, mediaFiles, safeOriginalFilename);
+    } else {
+      chatId = await createNewChat(db, chatName, contactName, safeMyName, safeOriginalFilename, messages, mediaFiles);
+    }
 
-  return chatId;
+    // Cleanup temp file
+    try { fs.unlinkSync(zipPath); } catch { /* ignore */ }
+
+    return chatId;
+  });
 }
 
 async function createNewChat(
@@ -182,8 +212,9 @@ async function createNewChat(
 
   // Insert messages
   const insertMessage = db.prepare(`
-    INSERT INTO messages (chat_id, sender, content, timestamp, is_from_me, media_id, is_system, has_edited_marker, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (chat_id, sender, content, timestamp, is_from_me, media_id, is_system, has_edited_marker, sort_order, dedup_hash)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(chat_id, dedup_hash) DO NOTHING
   `);
 
   const insertMany = db.transaction(() => {
@@ -201,7 +232,7 @@ async function createNewChat(
         if (mediaId) mediaCount++;
       }
 
-      insertMessage.run(
+      const result = insertMessage.run(
         chatId,
         msg.sender,
         msg.content,
@@ -210,10 +241,11 @@ async function createNewChat(
         mediaId,
         msg.isSystem ? 1 : 0,
         msg.hasEditedMarker ? 1 : 0,
-        i
+        i,
+        buildDedupHash(msg.timestamp, msg.sender, msg.content),
       );
 
-      if (!msg.isSystem) {
+      if (result.changes > 0 && !msg.isSystem) {
         messageCount++;
         if (!firstTimestamp) firstTimestamp = msg.timestamp;
         lastTimestamp = msg.timestamp;
@@ -242,16 +274,6 @@ async function mergeIntoExistingChat(
   mediaFiles: any[],
   zipFilename: string,
 ): Promise<void> {
-  // Load existing message keys for dedup
-  const existingRows = db.prepare(
-    'SELECT timestamp, sender, content FROM messages WHERE chat_id = ?'
-  ).all(chatId) as Array<{ timestamp: string; sender: string | null; content: string }>;
-
-  const existingKeys = new Set<string>();
-  for (const row of existingRows) {
-    existingKeys.add(buildDedupKey(row.timestamp, row.sender, row.content));
-  }
-
   // Get max sort_order
   const maxSortRow = db.prepare(
     'SELECT MAX(sort_order) as max_sort FROM messages WHERE chat_id = ?'
@@ -295,17 +317,15 @@ async function mergeIntoExistingChat(
     }
   }
 
-  // Insert only new messages
+  // Insert only new messages using ON CONFLICT DO NOTHING (dedup via hash)
   const insertMessage = db.prepare(`
-    INSERT INTO messages (chat_id, sender, content, timestamp, is_from_me, media_id, is_system, has_edited_marker, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (chat_id, sender, content, timestamp, is_from_me, media_id, is_system, has_edited_marker, sort_order, dedup_hash)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(chat_id, dedup_hash) DO NOTHING
   `);
 
   db.transaction(() => {
     for (const msg of newMessages) {
-      const key = buildDedupKey(msg.timestamp, msg.sender, msg.content);
-      if (existingKeys.has(key)) continue;
-
       let mediaId: number | null = null;
       if (msg.mediaFilename) {
         mediaId = mediaMap.get(msg.mediaFilename) || null;
@@ -321,6 +341,7 @@ async function mergeIntoExistingChat(
         msg.isSystem ? 1 : 0,
         msg.hasEditedMarker ? 1 : 0,
         nextSortOrder++,
+        buildDedupHash(msg.timestamp, msg.sender, msg.content),
       );
     }
 

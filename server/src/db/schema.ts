@@ -43,6 +43,7 @@ export function initSchema(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_messages_chat_sort ON messages(chat_id, sort_order);
     CREATE INDEX IF NOT EXISTS idx_messages_chat_content ON messages(chat_id, content);
     CREATE INDEX IF NOT EXISTS idx_media_chat ON media(chat_id);
+    CREATE INDEX IF NOT EXISTS idx_messages_chat_timestamp ON messages(chat_id, timestamp);
   `);
 
   // Backward-compatible migration for existing databases.
@@ -70,4 +71,46 @@ export function initSchema(db: Database.Database) {
 
   // Index for incremental merge deduplication
   db.exec('CREATE INDEX IF NOT EXISTS idx_messages_dedup ON messages(chat_id, timestamp, sender)');
+
+  // Migration: dedup_hash column for efficient merge deduplication
+  const msgCols = db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>;
+  if (!msgCols.some((c) => c.name === 'dedup_hash')) {
+    db.exec('ALTER TABLE messages ADD COLUMN dedup_hash TEXT');
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_dedup_unique ON messages(chat_id, dedup_hash)');
+
+  // FTS5 full-text search virtual table
+  const ftsExists = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='messages_fts'"
+  ).get();
+
+  if (!ftsExists) {
+    db.exec(`
+      CREATE VIRTUAL TABLE messages_fts USING fts5(
+        content,
+        content=messages,
+        content_rowid=id
+      );
+
+      -- Populate FTS with existing data
+      INSERT INTO messages_fts(rowid, content)
+        SELECT id, content FROM messages;
+
+      -- Keep FTS in sync on INSERT
+      CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+      END;
+
+      -- Keep FTS in sync on DELETE
+      CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, content) VALUES('delete', old.id, old.content);
+      END;
+
+      -- Keep FTS in sync on UPDATE
+      CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE OF content ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, content) VALUES('delete', old.id, old.content);
+        INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+      END;
+    `);
+  }
 }

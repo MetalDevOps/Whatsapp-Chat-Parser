@@ -2,13 +2,38 @@ import { Router } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
+import { z } from 'zod';
 import { config } from '../config.js';
 import { processZip, checkZip } from '../services/zip-processor.js';
 import { normalizeTextEncoding, normalizeUploadFilename } from '../utils/text-encoding.js';
 
+const checkBodySchema = z.object({
+  myName: z.string().min(1, 'Nome é obrigatório').max(100).trim().default('Erik'),
+});
+
+const confirmBodySchema = z.object({
+  myName: z.string().min(1).max(100).trim().default('Erik'),
+  uploadToken: z.string().uuid('Token inválido').optional(),
+});
+
 const router = Router();
 
 fs.mkdirSync(path.join(config.dataDir, 'uploads'), { recursive: true });
+
+// Upload token store: maps UUID token to file info
+const uploadTokens = new Map<string, { filePath: string; originalFilename: string; expiresAt: number }>();
+
+// Clean expired tokens every 5 minutes
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, info] of uploadTokens) {
+    if (info.expiresAt < now) {
+      try { fs.unlinkSync(info.filePath); } catch { /* ignore */ }
+      uploadTokens.delete(token);
+    }
+  }
+}, 5 * 60 * 1000);
 
 const storage = multer.diskStorage({
   destination: path.join(config.dataDir, 'uploads'),
@@ -38,10 +63,22 @@ router.post('/check', upload.single('file'), async (req, res) => {
       return;
     }
 
-    const myName = normalizeTextEncoding((req.body.myName as string) || 'Erik');
+    const parsed = checkBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      try { fs.unlinkSync(req.file.path); } catch { /* ignore */ }
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados inválidos' });
+      return;
+    }
+    const myName = normalizeTextEncoding(parsed.data.myName);
     const originalFilename = normalizeUploadFilename(req.file.originalname);
     const result = await checkZip(req.file.path, originalFilename, myName);
-    const uploadToken = path.basename(req.file.path);
+
+    const uploadToken = crypto.randomUUID();
+    uploadTokens.set(uploadToken, {
+      filePath: req.file.path,
+      originalFilename,
+      expiresAt: Date.now() + 30 * 60 * 1000, // 30 min
+    });
 
     res.json({ ...result, uploadToken });
   } catch (err: any) {
@@ -57,13 +94,11 @@ router.post('/check', upload.single('file'), async (req, res) => {
 // Cancel: clean up temp file
 router.delete('/check/:token', (req, res) => {
   const token = req.params.token;
-  // Prevent path traversal
-  if (token.includes('..') || token.includes('/') || token.includes('\\')) {
-    res.status(400).json({ error: 'Invalid token' });
-    return;
+  const tokenInfo = uploadTokens.get(token);
+  if (tokenInfo) {
+    try { fs.unlinkSync(tokenInfo.filePath); } catch { /* ignore */ }
+    uploadTokens.delete(token);
   }
-  const filePath = path.join(config.dataDir, 'uploads', token);
-  try { fs.unlinkSync(filePath); } catch { /* ignore */ }
   res.json({ message: 'Cancelled' });
 });
 
@@ -77,26 +112,31 @@ router.post('/', (req, res, next) => {
   }
 }, async (req, res) => {
   try {
-    const myName = normalizeTextEncoding((req.body.myName as string) || 'Erik');
+    const parsed = confirmBodySchema.safeParse(req.body);
+    if (!parsed.success && !req.file) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados inválidos' });
+      return;
+    }
+    const myName = normalizeTextEncoding(parsed.success ? parsed.data.myName : ((req.body.myName as string) || 'Erik'));
     let zipPath: string;
     let originalFilename: string;
 
-    const uploadToken = req.body.uploadToken as string | undefined;
+    const uploadToken = parsed.success ? parsed.data.uploadToken : undefined;
 
     if (uploadToken && !req.file) {
-      // Confirm flow: use previously uploaded temp file
-      if (uploadToken.includes('..') || uploadToken.includes('/') || uploadToken.includes('\\')) {
-        res.status(400).json({ error: 'Invalid token' });
-        return;
-      }
-      zipPath = path.join(config.dataDir, 'uploads', uploadToken);
-      if (!fs.existsSync(zipPath)) {
+      // Confirm flow: use previously uploaded temp file via UUID token
+      const tokenInfo = uploadTokens.get(uploadToken);
+      if (!tokenInfo || tokenInfo.expiresAt < Date.now()) {
+        if (tokenInfo) {
+          try { fs.unlinkSync(tokenInfo.filePath); } catch { /* ignore */ }
+          uploadTokens.delete(uploadToken);
+        }
         res.status(400).json({ error: 'Upload token expired or invalid. Please upload again.' });
         return;
       }
-      // Extract original filename from token (format: timestamp-originalname)
-      const dashIdx = uploadToken.indexOf('-');
-      originalFilename = dashIdx > 0 ? uploadToken.slice(dashIdx + 1) : uploadToken;
+      zipPath = tokenInfo.filePath;
+      originalFilename = tokenInfo.originalFilename;
+      uploadTokens.delete(uploadToken);
     } else if (req.file) {
       // Direct upload (legacy / no-check flow)
       zipPath = req.file.path;
