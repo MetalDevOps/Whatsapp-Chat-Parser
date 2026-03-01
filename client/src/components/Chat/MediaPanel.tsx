@@ -20,23 +20,53 @@ const TABS: { key: TabType; label: string }[] = [
   { key: 'audio', label: 'Audios' },
 ];
 
+const PAGE_SIZE = 50;
+
 export function MediaPanel({ chatId, onClose, onImageClick, onGoToMessage }: Props) {
   const [activeTab, setActiveTab] = useState<TabType>('photo');
   const [items, setItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [expandedVideo, setExpandedVideo] = useState<string | null>(null);
+  const offsetRef = useRef(0);
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadPage = useCallback(async (tab: TabType, offset: number, append: boolean) => {
     setLoading(true);
-    getChatMedia(chatId, activeTab)
-      .then(data => {
-        if (!cancelled) setItems(data);
-      })
-      .catch(err => console.error('Failed to load media:', err))
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [chatId, activeTab]);
+    try {
+      const res = await getChatMedia(chatId, tab, offset, PAGE_SIZE);
+      setItems(prev => append ? [...prev, ...res.media] : res.media);
+      setHasMore(res.hasMore);
+      offsetRef.current = offset + res.media.length;
+    } catch (err) {
+      console.error('Failed to load media:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [chatId]);
+
+  // Reset on tab change
+  useEffect(() => {
+    offsetRef.current = 0;
+    loadPage(activeTab, 0, false);
+  }, [chatId, activeTab, loadPage]);
+
+  // Infinite scroll via IntersectionObserver
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting && hasMore && !loading) {
+          loadPage(activeTab, offsetRef.current, true);
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loading, activeTab, loadPage]);
 
   const handleGoTo = (item: MediaItem) => {
     if (item.message_sort_order != null) {
@@ -45,7 +75,7 @@ export function MediaPanel({ chatId, onClose, onImageClick, onGoToMessage }: Pro
   };
 
   const renderGrid = () => {
-    if (loading) return <div className="media-panel-empty">Carregando...</div>;
+    if (loading && items.length === 0) return <div className="media-panel-empty">Carregando...</div>;
     if (items.length === 0) return <div className="media-panel-empty">Nenhuma midia encontrada</div>;
 
     if (activeTab === 'photo' || activeTab === 'sticker') {
@@ -137,6 +167,10 @@ export function MediaPanel({ chatId, onClose, onImageClick, onGoToMessage }: Pro
 
       <div className="media-panel-content">
         {renderGrid()}
+        <div ref={sentinelRef} style={{ height: 1 }} />
+        {loading && items.length > 0 && (
+          <div className="media-panel-empty">Carregando mais...</div>
+        )}
       </div>
 
       {expandedVideo && (

@@ -1,3 +1,4 @@
+import { useRef, useCallback, type KeyboardEvent } from 'react';
 import type { ChatSummary } from '../../api/client';
 import { Avatar } from '../Avatar';
 import { PinIcon } from '../Icons';
@@ -31,12 +32,40 @@ function formatTimestamp(value: string | null): string {
 
 function truncatePreview(text: string | null): string {
   if (!text) return '';
-  // Remove attachment markers
   const cleaned = text.replace(/<(?:anexado|attached|adjunto):\s*[^>]+>/gi, '[midia]').trim();
   return cleaned.length > 80 ? cleaned.slice(0, 80) + '...' : cleaned;
 }
 
 export function ChatList({ chats, activeChatId, onSelect }: Props) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const handleKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return;
+
+    const items = listRef.current?.querySelectorAll<HTMLElement>('[role="option"]');
+    if (!items || items.length === 0) return;
+
+    const currentIndex = Array.from(items).findIndex(
+      (el) => el === document.activeElement
+    );
+
+    if (e.key === 'Enter') {
+      if (currentIndex >= 0) {
+        items[currentIndex].click();
+      }
+      return;
+    }
+
+    e.preventDefault();
+    let nextIndex: number;
+    if (e.key === 'ArrowDown') {
+      nextIndex = currentIndex < items.length - 1 ? currentIndex + 1 : 0;
+    } else {
+      nextIndex = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
+    }
+    items[nextIndex].focus();
+  }, []);
+
   if (chats.length === 0) {
     return <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>Nenhum chat importado</div>;
   }
@@ -47,6 +76,9 @@ export function ChatList({ chats, activeChatId, onSelect }: Props) {
   const renderItem = (chat: ChatSummary) => (
     <div
       key={chat.id}
+      role="option"
+      aria-selected={chat.id === activeChatId}
+      tabIndex={0}
       className={`chat-item${chat.id === activeChatId ? ' active' : ''}`}
       onClick={() => onSelect(chat.id)}
     >
@@ -65,7 +97,12 @@ export function ChatList({ chats, activeChatId, onSelect }: Props) {
   );
 
   return (
-    <div className="chat-list">
+    <div
+      ref={listRef}
+      className="chat-list"
+      role="listbox"
+      onKeyDown={handleKeyDown}
+    >
       {pinned.length > 0 && (
         <>
           <div className="chat-list-section-label">Fixados</div>

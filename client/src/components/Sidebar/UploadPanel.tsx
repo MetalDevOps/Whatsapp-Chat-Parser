@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, type DragEvent } from 'react';
 import { checkUpload, confirmUpload, cancelUploadCheck, type CheckUploadResult } from '../../api/client';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { UploadIcon } from '../Icons';
 
 interface Props {
@@ -15,6 +16,12 @@ interface FileEntry {
   progress: number;
   error?: string;
 }
+
+type UploadPhase =
+  | { phase: 'idle' }
+  | { phase: 'uploading'; fileId: string }
+  | { phase: 'awaiting-merge'; fileId: string; result: CheckUploadResult }
+  | { phase: 'processing'; fileId: string };
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -44,13 +51,13 @@ function statusIcon(status: FileStatus): string {
 
 export function UploadPanel({ onUploaded }: Props) {
   const [files, setFiles] = useState<FileEntry[]>([]);
-  const [myName, setMyName] = useState('');
+  const [myName, setMyName] = useState(() => localStorage.getItem('whatsapp-my-name') || '');
   const [dragging, setDragging] = useState(false);
-  const [processing, setProcessing] = useState(false);
-  const [mergeInfo, setMergeInfo] = useState<(CheckUploadResult & { fileId: string }) | null>(null);
-  const [confirming, setConfirming] = useState(false);
+  const [uploadState, setUploadState] = useState<UploadPhase>({ phase: 'idle' });
   const inputRef = useRef<HTMLInputElement>(null);
   const mergeResolveRef = useRef<((action: 'merge' | 'skip') => void) | null>(null);
+
+  const isProcessing = uploadState.phase !== 'idle';
 
   const addFiles = useCallback((newFiles: File[]) => {
     const zips = newFiles.filter(f => f.name.endsWith('.zip'));
@@ -77,14 +84,11 @@ export function UploadPanel({ onUploaded }: Props) {
   };
 
   const handleUpload = async () => {
-    if (processing) return;
-    setProcessing(true);
+    if (isProcessing) return;
 
-    // Get snapshot of pending file ids
     const pendingIds = files.filter(f => f.status === 'pending').map(f => f.id);
 
     for (const fileId of pendingIds) {
-      // Re-read from latest state
       const entry = await new Promise<FileEntry | undefined>(resolve => {
         setFiles(prev => {
           resolve(prev.find(f => f.id === fileId));
@@ -93,6 +97,7 @@ export function UploadPanel({ onUploaded }: Props) {
       });
       if (!entry || entry.status !== 'pending') continue;
 
+      setUploadState({ phase: 'uploading', fileId });
       updateFile(fileId, { status: 'uploading', progress: 0 });
 
       try {
@@ -101,20 +106,21 @@ export function UploadPanel({ onUploaded }: Props) {
         });
 
         if (!result.exists) {
+          setUploadState({ phase: 'processing', fileId });
           updateFile(fileId, { status: 'processing', progress: 100 });
           const { chatId } = await confirmUpload(result.uploadToken, myName);
           updateFile(fileId, { status: 'done' });
           onUploaded(chatId);
         } else {
-          // Merge detected — pause queue and wait for user decision
           updateFile(fileId, { status: 'uploading', progress: 100 });
-          setMergeInfo({ ...result, fileId });
+          setUploadState({ phase: 'awaiting-merge', fileId, result });
 
           const action = await new Promise<'merge' | 'skip'>((resolve) => {
             mergeResolveRef.current = resolve;
           });
 
           if (action === 'merge') {
+            setUploadState({ phase: 'processing', fileId });
             updateFile(fileId, { status: 'processing' });
             const { chatId } = await confirmUpload(result.uploadToken, myName);
             updateFile(fileId, { status: 'done' });
@@ -123,16 +129,14 @@ export function UploadPanel({ onUploaded }: Props) {
             try { await cancelUploadCheck(result.uploadToken); } catch { /* ignore */ }
             updateFile(fileId, { status: 'skipped' });
           }
-          setMergeInfo(null);
         }
       } catch (err: any) {
         updateFile(fileId, { status: 'error', error: err.message });
       }
     }
 
-    setProcessing(false);
+    setUploadState({ phase: 'idle' });
 
-    // Clear list after 1.5s if all done/error/skipped
     setTimeout(() => {
       setFiles(prev => {
         const allFinished = prev.every(f => f.status === 'done' || f.status === 'error' || f.status === 'skipped');
@@ -141,11 +145,9 @@ export function UploadPanel({ onUploaded }: Props) {
     }, 1500);
   };
 
-  const handleConfirmMerge = async () => {
-    setConfirming(true);
+  const handleConfirmMerge = () => {
     mergeResolveRef.current?.('merge');
     mergeResolveRef.current = null;
-    setConfirming(false);
   };
 
   const handleCancelMerge = () => {
@@ -153,6 +155,8 @@ export function UploadPanel({ onUploaded }: Props) {
     mergeResolveRef.current = null;
   };
 
+  const mergeInfo = uploadState.phase === 'awaiting-merge' ? uploadState.result : null;
+  const mergeModalRef = useFocusTrap<HTMLDivElement>(!!mergeInfo);
   const pendingCount = files.filter(f => f.status === 'pending').length;
   const hasFiles = files.length > 0;
 
@@ -168,7 +172,10 @@ export function UploadPanel({ onUploaded }: Props) {
         <input
           type="text"
           value={myName}
-          onChange={e => setMyName(e.target.value)}
+          onChange={e => {
+            setMyName(e.target.value);
+            localStorage.setItem('whatsapp-my-name', e.target.value);
+          }}
           placeholder="Seu nome exato no chat"
         />
       </div>
@@ -221,7 +228,7 @@ export function UploadPanel({ onUploaded }: Props) {
                   <span className="file-item-icon">{statusIcon(entry.status)}</span>
                 )}
               </div>
-              {entry.status === 'pending' && !processing && (
+              {entry.status === 'pending' && !isProcessing && (
                 <button
                   className="file-item-remove"
                   onClick={() => removeFile(entry.id)}
@@ -238,16 +245,16 @@ export function UploadPanel({ onUploaded }: Props) {
       <button
         className="btn-primary"
         onClick={handleUpload}
-        disabled={pendingCount === 0 || processing}
+        disabled={pendingCount === 0 || isProcessing}
       >
-        {processing
+        {isProcessing
           ? 'Importando...'
           : `Importar ${pendingCount} Chat${pendingCount !== 1 ? 's' : ''}`}
       </button>
 
       {mergeInfo && (
         <div className="merge-confirm-overlay" onClick={handleCancelMerge}>
-          <div className="merge-confirm-modal" onClick={e => e.stopPropagation()}>
+          <div ref={mergeModalRef} className="merge-confirm-modal" onClick={e => e.stopPropagation()}>
             <h3>Chat j&aacute; existe</h3>
             <p>
               O chat <strong>&quot;{mergeInfo.chatName}&quot;</strong> j&aacute; possui{' '}
@@ -257,11 +264,11 @@ export function UploadPanel({ onUploaded }: Props) {
               <strong>{formatCount(mergeInfo.newMessageCount)}</strong> novas mensagens ser&atilde;o adicionadas.
             </p>
             <div className="merge-confirm-actions">
-              <button className="btn-secondary" onClick={handleCancelMerge} disabled={confirming}>
+              <button className="btn-secondary" onClick={handleCancelMerge}>
                 Pular
               </button>
-              <button className="btn-primary" onClick={handleConfirmMerge} disabled={confirming}>
-                {confirming ? 'Mesclando...' : 'Importar e Mesclar'}
+              <button className="btn-primary" onClick={handleConfirmMerge}>
+                Importar e Mesclar
               </button>
             </div>
           </div>

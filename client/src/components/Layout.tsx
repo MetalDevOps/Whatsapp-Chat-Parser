@@ -1,56 +1,61 @@
-import { useState, useCallback } from 'react';
-import { useChats } from '../hooks/useChats';
-import { getChat, type ChatSummary } from '../api/client';
+import { useEffect, useCallback } from 'react';
+import { useChatStore } from '../store/chatStore';
 import { Sidebar } from './Sidebar/Sidebar';
 import { ChatView } from './Chat/ChatView';
+import { ErrorBoundary } from './ErrorBoundary';
 
 export function Layout() {
-  const { chats, refresh } = useChats();
-  const [activeChat, setActiveChat] = useState<ChatSummary | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const {
+    chats,
+    activeChat,
+    sidebarOpen,
+    refreshChats,
+    setActiveChat,
+    clearActiveChat,
+    setSidebarOpen,
+    toggleSidebar,
+  } = useChatStore();
 
-  const handleSelectChat = useCallback(async (id: number) => {
-    try {
-      const chat = await getChat(id);
-      setActiveChat(chat);
-    } catch (err) {
-      console.error(err);
-    }
-  }, []);
+  useEffect(() => { refreshChats(); }, [refreshChats]);
 
   const handleUploaded = useCallback(async (chatId: number) => {
-    await refresh();
-    handleSelectChat(chatId);
-  }, [refresh, handleSelectChat]);
+    await refreshChats();
+    setActiveChat(chatId);
+  }, [refreshChats, setActiveChat]);
 
   const handleDeleted = useCallback(async () => {
-    setActiveChat(null);
-    await refresh();
-  }, [refresh]);
+    clearActiveChat();
+    await refreshChats();
+  }, [clearActiveChat, refreshChats]);
+
+  const handleChatUpdated = useCallback(async () => {
+    await refreshChats();
+    if (activeChat) setActiveChat(activeChat.id);
+  }, [refreshChats, activeChat, setActiveChat]);
 
   return (
     <div className="app-layout">
-      <Sidebar
-        chats={chats}
-        activeChatId={activeChat?.id ?? null}
-        onSelectChat={handleSelectChat}
-        onUploaded={handleUploaded}
-        open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-      />
+      <ErrorBoundary fallbackMessage="Erro no painel lateral">
+        <Sidebar
+          chats={chats}
+          activeChatId={activeChat?.id ?? null}
+          onSelectChat={(id) => { setActiveChat(id); setSidebarOpen(false); }}
+          onUploaded={handleUploaded}
+          open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+        />
+      </ErrorBoundary>
 
       {activeChat ? (
-        <ChatView
-          key={activeChat.id}
-          chat={activeChat}
-          onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
-          onDeleted={handleDeleted}
-          onChatUpdated={async () => {
-            await refresh();
-            const updated = await getChat(activeChat.id);
-            setActiveChat(updated);
-          }}
-        />
+        <ErrorBoundary fallbackMessage="Erro ao exibir o chat">
+          <ChatView
+            key={activeChat.id}
+            chat={activeChat}
+            onToggleSidebar={toggleSidebar}
+            onDeleted={handleDeleted}
+            onChatUpdated={handleChatUpdated}
+          />
+        </ErrorBoundary>
       ) : (
         <main className="chat-interface">
           <div className="chat-bg" />

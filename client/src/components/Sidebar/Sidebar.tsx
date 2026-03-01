@@ -1,5 +1,7 @@
 import { UploadPanel } from './UploadPanel';
 import { ChatList } from './ChatList';
+import { ChatListSkeleton } from '../Skeletons';
+import { useChatStore } from '../../store/chatStore';
 import type { ChatSummary } from '../../api/client';
 import { ChatIcon } from '../Icons';
 
@@ -13,6 +15,8 @@ interface Props {
 }
 
 export function Sidebar({ chats, activeChatId, onSelectChat, onUploaded, open, onClose }: Props) {
+  const { loading } = useChatStore();
+
   return (
     <>
       <aside className={`sidebar${open ? ' active' : ''}`}>
@@ -24,7 +28,10 @@ export function Sidebar({ chats, activeChatId, onSelectChat, onUploaded, open, o
         </header>
         <div className="sidebar-content">
           <UploadPanel onUploaded={onUploaded} />
-          <ChatList chats={chats} activeChatId={activeChatId} onSelect={(id) => { onSelectChat(id); onClose(); }} />
+          {loading && chats.length === 0
+            ? <ChatListSkeleton />
+            : <ChatList chats={chats} activeChatId={activeChatId} onSelect={(id) => { onSelectChat(id); onClose(); }} />
+          }
         </div>
       </aside>
       <button

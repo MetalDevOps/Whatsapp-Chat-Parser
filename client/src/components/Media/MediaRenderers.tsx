@@ -1,4 +1,5 @@
 import { useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { mediaUrl } from '../../api/client';
 import { AudioPlayerCustom } from './AudioPlayerCustom';
 import { VideoPlayerCustom } from './VideoPlayerCustom';
@@ -96,7 +97,7 @@ export function Lightbox({ src, onClose, images, onNavigate }: LightboxProps) {
     ? `${currentIndex + 1} / ${images.length}`
     : null;
 
-  return (
+  return createPortal(
     <div className="lightbox-overlay" onClick={onClose}>
       {/* Top bar */}
       <div className="lightbox-topbar" onClick={e => e.stopPropagation()}>
@@ -134,6 +135,7 @@ export function Lightbox({ src, onClose, images, onNavigate }: LightboxProps) {
           </svg>
         </button>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }

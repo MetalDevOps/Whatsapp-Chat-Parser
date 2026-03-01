@@ -3,6 +3,10 @@ import { getMessages, type DateFilter, type MessageRow } from '../api/client';
 
 const PAGE_SIZE = 80;
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}
+
 export function useMessages(chatId: number | null) {
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -10,6 +14,7 @@ export function useMessages(chatId: number | null) {
   const [hasOlder, setHasOlder] = useState(false);
   const offsetRef = useRef(0);
   const activeDateFilterRef = useRef<DateFilter | undefined>(undefined);
+  const abortRef = useRef<AbortController | null>(null);
 
   const loadInitial = useCallback(async (
     id: number,
@@ -17,6 +22,12 @@ export function useMessages(chatId: number | null) {
     dateFilter?: DateFilter | null,
     position: 'recent' | 'start' = 'recent',
   ) => {
+    // Abort previous request
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+
     const effectiveDateFilter = dateFilter === undefined
       ? activeDateFilterRef.current
       : dateFilter ?? undefined;
@@ -27,18 +38,17 @@ export function useMessages(chatId: number | null) {
 
     setLoading(true);
     try {
-      // First get total to know where to start
-      const probe = await getMessages(id, 0, 1, search, effectiveDateFilter);
+      const probe = await getMessages(id, 0, 1, search, effectiveDateFilter, signal);
       const t = probe.total;
       setTotal(t);
 
-      // Load either recent page or period beginning page
       const startOffset = position === 'start' ? 0 : Math.max(0, t - PAGE_SIZE);
-      const res = await getMessages(id, startOffset, PAGE_SIZE, search, effectiveDateFilter);
+      const res = await getMessages(id, startOffset, PAGE_SIZE, search, effectiveDateFilter, signal);
       setMessages(res.messages);
       offsetRef.current = startOffset;
       setHasOlder(startOffset > 0);
     } catch (err) {
+      if (isAbortError(err)) return;
       console.error('Failed to load messages:', err);
     } finally {
       setLoading(false);
@@ -62,11 +72,13 @@ export function useMessages(chatId: number | null) {
         limit,
         search,
         activeDateFilterRef.current,
+        abortRef.current?.signal,
       );
       setMessages(prev => [...res.messages, ...prev]);
       offsetRef.current = newOffset;
       setHasOlder(newOffset > 0);
     } catch (err) {
+      if (isAbortError(err)) return;
       console.error('Failed to load older messages:', err);
     } finally {
       setLoading(false);
@@ -89,6 +101,7 @@ export function useMessages(chatId: number | null) {
     try {
       let currentOffset = offsetRef.current;
       let allMessages = messages;
+      const signal = abortRef.current?.signal;
 
       while (currentOffset > 0) {
         const newOffset = Math.max(0, currentOffset - PAGE_SIZE);
@@ -99,6 +112,7 @@ export function useMessages(chatId: number | null) {
           limit,
           search,
           activeDateFilterRef.current,
+          signal,
         );
         allMessages = [...res.messages, ...allMessages];
         currentOffset = newOffset;
@@ -109,6 +123,7 @@ export function useMessages(chatId: number | null) {
       setHasOlder(false);
       return true;
     } catch (err) {
+      if (isAbortError(err)) return false;
       console.error('Failed to jump to conversation start:', err);
       return false;
     } finally {
@@ -121,11 +136,16 @@ export function useMessages(chatId: number | null) {
     dateFilter: DateFilter,
     search = '',
   ) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+
     activeDateFilterRef.current = dateFilter;
     setLoading(true);
 
     try {
-      const probe = await getMessages(id, 0, 1, search, dateFilter);
+      const probe = await getMessages(id, 0, 1, search, dateFilter, signal);
       const totalInRange = probe.total;
       setTotal(totalInRange);
 
@@ -138,13 +158,13 @@ export function useMessages(chatId: number | null) {
 
       let currentOffset = Math.max(0, totalInRange - PAGE_SIZE);
       let allMessages = (
-        await getMessages(id, currentOffset, PAGE_SIZE, search, dateFilter)
+        await getMessages(id, currentOffset, PAGE_SIZE, search, dateFilter, signal)
       ).messages;
 
       while (currentOffset > 0) {
         const newOffset = Math.max(0, currentOffset - PAGE_SIZE);
         const limit = currentOffset - newOffset;
-        const res = await getMessages(id, newOffset, limit, search, dateFilter);
+        const res = await getMessages(id, newOffset, limit, search, dateFilter, signal);
         allMessages = [...res.messages, ...allMessages];
         currentOffset = newOffset;
       }
@@ -154,6 +174,7 @@ export function useMessages(chatId: number | null) {
       setHasOlder(false);
       return true;
     } catch (err) {
+      if (isAbortError(err)) return false;
       console.error('Failed to load messages by period:', err);
       return false;
     } finally {
@@ -162,26 +183,29 @@ export function useMessages(chatId: number | null) {
   }, []);
 
   const jumpToSortOrder = useCallback(async (id: number, sortOrder: number) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+
     setLoading(true);
     activeDateFilterRef.current = undefined;
 
     try {
-      // Get total to compute offset from sort_order
-      const probe = await getMessages(id, 0, 1);
+      const probe = await getMessages(id, 0, 1, '', undefined, signal);
       const t = probe.total;
       setTotal(t);
 
-      // sort_order roughly maps to offset, but we use a centered approach
-      // Load a page centered around the target sort_order
       const halfPage = Math.floor(PAGE_SIZE / 2);
       const startOffset = Math.max(0, sortOrder - halfPage);
 
-      const res = await getMessages(id, startOffset, PAGE_SIZE);
+      const res = await getMessages(id, startOffset, PAGE_SIZE, '', undefined, signal);
       setMessages(res.messages);
       offsetRef.current = startOffset;
       setHasOlder(startOffset > 0);
       return true;
     } catch (err) {
+      if (isAbortError(err)) return false;
       console.error('Failed to jump to sort order:', err);
       return false;
     } finally {

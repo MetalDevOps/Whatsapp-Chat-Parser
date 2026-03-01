@@ -1,7 +1,10 @@
 const BASE = '/api';
 
 export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${url}`, init);
+  const res = await fetch(`${BASE}${url}`, {
+    ...init,
+    signal: init?.signal,
+  });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `Request failed: ${res.status}`);
@@ -101,6 +104,17 @@ export function deleteChat(id: number) {
   return fetchJson<{ message: string }>(`/chats/${id}`, { method: 'DELETE' });
 }
 
+export function setChatMyName(chatId: number, myName: string) {
+  return fetchJson<{ chatId: number; my_name: string }>(
+    `/chats/${chatId}/my-name`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ myName }),
+    },
+  );
+}
+
 export function setChatPin(chatId: number, pinned: boolean) {
   return fetchJson<{ chatId: number; is_pinned: number; pinned_at: string | null }>(
     `/chats/${chatId}/pin`,
@@ -118,6 +132,7 @@ export function getMessages(
   limit = 50,
   search = '',
   dateFilter?: DateFilter,
+  signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({
     offset: String(offset),
@@ -126,7 +141,7 @@ export function getMessages(
     ...(dateFilter?.startDate ? { startDate: dateFilter.startDate } : {}),
     ...(dateFilter?.endDate ? { endDate: dateFilter.endDate } : {}),
   });
-  return fetchJson<MessagesResponse>(`/chats/${chatId}/messages?${params}`);
+  return fetchJson<MessagesResponse>(`/chats/${chatId}/messages?${params}`, { signal });
 }
 
 export function getStarredMessages(chatId: number, offset = 0, limit = 100) {
@@ -159,9 +174,21 @@ export interface MediaItem {
   message_sort_order: number | null;
 }
 
-export function getChatMedia(chatId: number, type?: string) {
-  const params = type ? `?type=${encodeURIComponent(type)}` : '';
-  return fetchJson<MediaItem[]>(`/chats/${chatId}/media${params}`);
+export interface MediaResponse {
+  media: MediaItem[];
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+export function getChatMedia(chatId: number, type?: string, offset = 0, limit = 50) {
+  const params = new URLSearchParams({
+    offset: String(offset),
+    limit: String(limit),
+    ...(type ? { type } : {}),
+  });
+  return fetchJson<MediaResponse>(`/chats/${chatId}/media?${params}`);
 }
 
 export interface CheckUploadResult {

@@ -38,14 +38,31 @@ export function MessageList({
   const prevScrollHeightRef = useRef(0);
   const isLoadingOlder = useRef(false);
 
-  // Scroll to bottom on initial load
+  // Scroll to bottom on initial load.
+  // Uses ResizeObserver to keep at bottom while lazy images load and change height.
   useEffect(() => {
     if (isInitialLoad.current && messages.length > 0) {
-      const el = viewportRef.current;
-      if (el) {
-        el.scrollTop = el.scrollHeight;
-      }
       isInitialLoad.current = false;
+      const el = viewportRef.current;
+      if (!el) return;
+
+      el.scrollTop = el.scrollHeight;
+
+      const listEl = el.querySelector('.message-list');
+      if (!listEl) return;
+
+      const observer = new ResizeObserver(() => {
+        el.scrollTop = el.scrollHeight;
+      });
+      observer.observe(listEl);
+
+      // Stop after content has settled
+      const timeout = setTimeout(() => observer.disconnect(), 1500);
+
+      return () => {
+        observer.disconnect();
+        clearTimeout(timeout);
+      };
     }
   }, [messages]);
 

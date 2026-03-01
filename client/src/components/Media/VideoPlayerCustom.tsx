@@ -142,7 +142,7 @@ export function VideoPlayerCustom({ src, compact }: Props) {
       {!started && (
         <div className="video-play-overlay">
           <button className="video-play-overlay-btn" type="button">
-            <PlayIcon size={compact ? 32 : 48} />
+            <PlayIcon size={compact ? 28 : 40} />
           </button>
           {duration > 0 && (
             <span className="video-duration-badge">{formatDuration(duration)}</span>

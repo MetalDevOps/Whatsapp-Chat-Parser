@@ -1,16 +1,15 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
+import toast from 'react-hot-toast';
 import { useMessages } from '../../hooks/useMessages';
-import type { DateFilter } from '../../api/client';
+import { usePanelState } from '../../hooks/usePanelState';
+import { useTimeline } from '../../hooks/useTimeline';
+import { useLightbox } from '../../hooks/useLightbox';
 import {
   deleteChat,
-  getChatTimeline,
   setMessageStar,
   setChatPin,
-  mediaUrl,
+  setChatMyName,
   type ChatSummary,
-  type TimelineDayBucket,
-  type TimelineMonthBucket,
-  type TimelineYearBucket,
 } from '../../api/client';
 import { MessageList } from './MessageList';
 import { MediaPanel } from './MediaPanel';
@@ -29,6 +28,7 @@ import {
   StarFilledIcon,
   TrashIcon,
   PinIcon,
+  EditIcon,
 } from '../Icons';
 
 interface Props {
@@ -55,45 +55,41 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
     loadPeriodFromStart,
     jumpToSortOrder,
   } = useMessages(chat.id);
+
+  const { activePanel, openPanel, closePanel, togglePanel } = usePanelState();
+  const { lightboxSrc, allImageUrls, openLightbox, closeLightbox } = useLightbox(chat.id, messages);
+
   const [search, setSearch] = useState('');
   const [searchActive, setSearchActive] = useState(false);
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [mediaPanelOpen, setMediaPanelOpen] = useState(false);
-  const [starredPanelOpen, setStarredPanelOpen] = useState(false);
-  const [timePanelOpen, setTimePanelOpen] = useState(false);
   const [starredRefreshKey, setStarredRefreshKey] = useState(0);
   const [jumpToTopSignal, setJumpToTopSignal] = useState(0);
   const [highlightSortOrder, setHighlightSortOrder] = useState<number | null>(null);
-  const [activePeriodLabel, setActivePeriodLabel] = useState<string | null>(null);
-  const [timelineMonths, setTimelineMonths] = useState<TimelineMonthBucket[]>([]);
-  const [timelineYears, setTimelineYears] = useState<TimelineYearBucket[]>([]);
-  const [timelineDays, setTimelineDays] = useState<TimelineDayBucket[]>([]);
-  const [timelineLoading, setTimelineLoading] = useState(false);
 
-  // Collect all image URLs from loaded messages for lightbox navigation
-  const chatImageUrls = useMemo(() => {
-    return messages
-      .filter(m => m.media_filename && (m.media_type === 'photo' || m.media_type === 'gif'))
-      .map(m => mediaUrl(chat.id, m.media_filename!));
-  }, [messages, chat.id]);
+  const timeline = useTimeline({
+    chatId: chat.id,
+    isOpen: activePanel === 'timeline',
+    loadPeriodFromStart,
+    loadInitial,
+    onPanelClose: closePanel,
+  });
 
   useEffect(() => {
     loadInitial(chat.id, '', null);
-    setActivePeriodLabel(null);
-    setTimePanelOpen(false);
-    setTimelineMonths([]);
-    setTimelineYears([]);
-    setTimelineDays([]);
-  }, [chat.id, loadInitial]);
+    closePanel();
+  }, [chat.id, loadInitial, closePanel]);
 
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const handleSearch = useCallback((q: string) => {
     setSearch(q);
-    if (q.length >= 2) {
-      loadInitial(chat.id, q);
-    } else if (q.length === 0) {
-      loadInitial(chat.id);
-    }
+    clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = setTimeout(() => {
+      if (q.length >= 2) {
+        loadInitial(chat.id, q);
+      } else if (q.length === 0) {
+        loadInitial(chat.id);
+      }
+    }, 300);
   }, [chat.id, loadInitial]);
 
   const handleTogglePin = async () => {
@@ -101,23 +97,33 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
       await setChatPin(chat.id, !chat.is_pinned);
       onChatUpdated?.();
     } catch (error: unknown) {
-      alert(getErrorMessage(error));
+      toast.error(getErrorMessage(error));
     }
   };
 
   const handleGoToMessage = useCallback(async (sortOrder: number) => {
-    setMediaPanelOpen(false);
-    setStarredPanelOpen(false);
-    setTimePanelOpen(false);
-    setActivePeriodLabel(null);
+    closePanel();
 
     const ok = await jumpToSortOrder(chat.id, sortOrder);
     if (ok) {
       setHighlightSortOrder(sortOrder);
-      // Clear highlight after animation
       setTimeout(() => setHighlightSortOrder(null), 3000);
     }
-  }, [chat.id, jumpToSortOrder]);
+  }, [chat.id, jumpToSortOrder, closePanel]);
+
+  const handleEditMyName = async () => {
+    const current = chat.my_name || '';
+    const newName = prompt('Seu nome exato no chat:', current);
+    if (newName === null || newName.trim() === '' || newName.trim() === current) return;
+    try {
+      await setChatMyName(chat.id, newName.trim());
+      toast.success('Nome atualizado. Recarregando mensagens...');
+      onChatUpdated?.();
+      loadInitial(chat.id, search.length >= 2 ? search : '');
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error));
+    }
+  };
 
   const handleDelete = async () => {
     if (!confirm(`Deletar chat "${chat.name}"? Esta acao nao pode ser desfeita.`)) return;
@@ -125,7 +131,7 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
       await deleteChat(chat.id);
       onDeleted();
     } catch (error: unknown) {
-      alert(getErrorMessage(error));
+      toast.error(getErrorMessage(error));
     }
   };
 
@@ -136,60 +142,10 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
       setStarredRefreshKey((prev) => prev + 1);
       return true;
     } catch (error: unknown) {
-      alert(getErrorMessage(error));
+      toast.error(getErrorMessage(error));
       return false;
     }
   }, [chat.id, updateStarState]);
-
-  const handleToggleMediaPanel = useCallback(() => {
-    setMediaPanelOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setStarredPanelOpen(false);
-        setTimePanelOpen(false);
-      }
-      return next;
-    });
-  }, []);
-
-  const handleOpenStarredPanel = useCallback(() => {
-    setStarredPanelOpen(true);
-    setMediaPanelOpen(false);
-    setTimePanelOpen(false);
-  }, []);
-
-  const handleOpenTimePanel = useCallback(() => {
-    setTimePanelOpen(true);
-    setMediaPanelOpen(false);
-    setStarredPanelOpen(false);
-  }, []);
-
-  useEffect(() => {
-    if (!timePanelOpen) return;
-
-    let cancelled = false;
-    setTimelineLoading(true);
-
-    getChatTimeline(chat.id)
-      .then((timeline) => {
-        if (cancelled) return;
-        setTimelineMonths(timeline.months);
-        setTimelineYears(timeline.years);
-        setTimelineDays(timeline.days);
-      })
-      .catch((error) => {
-        console.error('Falha ao carregar timeline:', error);
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setTimelineLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [chat.id, timePanelOpen]);
 
   const handleGoToBeginning = useCallback(async () => {
     const ok = await jumpToConversationStart(search);
@@ -198,52 +154,10 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
     }
   }, [jumpToConversationStart, search]);
 
-  const applyPeriodFilter = useCallback(async (filter: DateFilter, label: string) => {
-    const ok = await loadPeriodFromStart(chat.id, filter);
-    if (ok) {
-      setSearch('');
-      setSearchActive(false);
-      setActivePeriodLabel(label);
-      setJumpToTopSignal((prev) => prev + 1);
-      setTimePanelOpen(false);
-    }
-  }, [chat.id, loadPeriodFromStart]);
-
-  const handleSelectMonthFromTimeline = useCallback((monthKey: string) => {
-    const [yearStr, monthStr] = monthKey.split('-');
-    const year = Number(yearStr);
-    const month = Number(monthStr);
-    if (!year || !month) return;
-
-    const startDate = `${yearStr}-${monthStr}-01`;
-    const lastDay = new Date(year, month, 0).getDate();
-    const endDate = `${yearStr}-${monthStr}-${String(lastDay).padStart(2, '0')}`;
-    void applyPeriodFilter({ startDate, endDate }, `${monthStr}/${yearStr}`);
-  }, [applyPeriodFilter]);
-
-  const handleSelectYearFromTimeline = useCallback((year: string) => {
-    void applyPeriodFilter(
-      { startDate: `${year}-01-01`, endDate: `${year}-12-31` },
-      year,
-    );
-  }, [applyPeriodFilter]);
-
-  const handleSelectDayFromTimeline = useCallback((day: string) => {
-    if (day.includes('|')) {
-      const [start, end] = day.split('|');
-      void applyPeriodFilter({ startDate: start, endDate: end }, `${start} a ${end}`);
-    } else {
-      void applyPeriodFilter({ startDate: day, endDate: day }, day);
-    }
-  }, [applyPeriodFilter]);
-
-  const handleClearPeriodFilter = useCallback(async () => {
-    await loadInitial(chat.id, '', null);
-    setSearch('');
+  const handleClearSearch = useCallback(() => {
     setSearchActive(false);
-    setActivePeriodLabel(null);
-    setTimePanelOpen(false);
-    setJumpToTopSignal((prev) => prev + 1);
+    setSearch('');
+    loadInitial(chat.id);
   }, [chat.id, loadInitial]);
 
   return (
@@ -261,10 +175,10 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
             </div>
           </div>
           <div className="header-tools">
-            <button onClick={handleToggleMediaPanel} title="Midias"><MediaIcon size={20} /></button>
+            <button onClick={() => togglePanel('media')} title="Midias"><MediaIcon size={20} /></button>
             <button onClick={() => setSearchActive(!searchActive)} title="Buscar"><SearchIcon size={20} /></button>
             <button onClick={handleGoToBeginning} title="Ir para o começo"><JumpTopIcon size={20} /></button>
-            <button onClick={handleOpenTimePanel} title="Navegar por período"><TimelineIcon size={20} /></button>
+            <button onClick={() => openPanel('timeline')} title="Navegar por período"><TimelineIcon size={20} /></button>
             <div className="menu-container">
               <button onClick={() => setMenuOpen(!menuOpen)} title="Menu"><MenuIcon size={20} /></button>
               {menuOpen && (
@@ -272,11 +186,14 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
                   <button className="menu-item" onClick={() => { setMenuOpen(false); handleTogglePin(); }}>
                     <PinIcon size={16} /> {chat.is_pinned ? 'Desfixar chat' : 'Fixar chat'}
                   </button>
-                  <button className="menu-item" onClick={() => { setMenuOpen(false); handleOpenTimePanel(); }}>
+                  <button className="menu-item" onClick={() => { setMenuOpen(false); openPanel('timeline'); }}>
                     <TimelineIcon size={16} /> Navegar por período
                   </button>
-                  <button className="menu-item" onClick={() => { setMenuOpen(false); handleOpenStarredPanel(); }}>
+                  <button className="menu-item" onClick={() => { setMenuOpen(false); openPanel('starred'); }}>
                     <StarFilledIcon size={16} /> Mensagens favoritas
+                  </button>
+                  <button className="menu-item" onClick={() => { setMenuOpen(false); handleEditMyName(); }}>
+                    <EditIcon size={16} /> Meu nome no chat
                   </button>
                   <button className="menu-item" onClick={() => { setMenuOpen(false); handleDelete(); }}>
                     <TrashIcon size={16} /> Deletar chat
@@ -290,7 +207,7 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
         {searchActive && (
           <div className="search-toolbar active">
             <div className="search-input-group">
-              <button onClick={() => { setSearchActive(false); setSearch(''); loadInitial(chat.id); }}><BackIcon size={18} /></button>
+              <button onClick={handleClearSearch}><BackIcon size={18} /></button>
               <input
                 type="text"
                 placeholder="Buscar mensagens..."
@@ -302,10 +219,10 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
           </div>
         )}
 
-        {activePeriodLabel && (
+        {timeline.activePeriodLabel && (
           <div className="period-filter-banner">
-            <span>Periodo: {activePeriodLabel}</span>
-            <button onClick={handleClearPeriodFilter}>Limpar</button>
+            <span>Periodo: {timeline.activePeriodLabel}</span>
+            <button onClick={timeline.clearPeriodFilter}>Limpar</button>
           </div>
         )}
 
@@ -315,7 +232,7 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
           hasOlder={hasOlder}
           loading={loading}
           onLoadOlder={() => loadOlder(search)}
-          onImageClick={setLightboxSrc}
+          onImageClick={openLightbox}
           onToggleStar={handleToggleStar}
           jumpToTopSignal={jumpToTopSignal}
           searchQuery={search.length >= 2 ? search : undefined}
@@ -325,44 +242,44 @@ export function ChatView({ chat, onToggleSidebar, onDeleted, onChatUpdated }: Pr
         {lightboxSrc && (
           <Lightbox
             src={lightboxSrc}
-            onClose={() => setLightboxSrc(null)}
-            images={chatImageUrls}
-            onNavigate={setLightboxSrc}
+            onClose={closeLightbox}
+            images={allImageUrls}
+            onNavigate={openLightbox}
           />
         )}
       </main>
 
-      {mediaPanelOpen && (
+      {activePanel === 'media' && (
         <MediaPanel
           chatId={chat.id}
-          onClose={() => setMediaPanelOpen(false)}
-          onImageClick={setLightboxSrc}
+          onClose={closePanel}
+          onImageClick={openLightbox}
           onGoToMessage={handleGoToMessage}
         />
       )}
 
-      {starredPanelOpen && (
+      {activePanel === 'starred' && (
         <StarredPanel
           chatId={chat.id}
           refreshKey={starredRefreshKey}
-          onClose={() => setStarredPanelOpen(false)}
-          onImageClick={setLightboxSrc}
+          onClose={closePanel}
+          onImageClick={openLightbox}
           onToggleStar={handleToggleStar}
         />
       )}
 
-      {timePanelOpen && (
+      {activePanel === 'timeline' && (
         <TimeNavigatorPanel
-          activeLabel={activePeriodLabel}
-          loading={timelineLoading}
-          months={timelineMonths}
-          years={timelineYears}
-          days={timelineDays}
-          onClose={() => setTimePanelOpen(false)}
-          onSelectMonth={handleSelectMonthFromTimeline}
-          onSelectYear={handleSelectYearFromTimeline}
-          onSelectDay={handleSelectDayFromTimeline}
-          onClearFilter={handleClearPeriodFilter}
+          activeLabel={timeline.activePeriodLabel}
+          loading={timeline.loading}
+          months={timeline.months}
+          years={timeline.years}
+          days={timeline.days}
+          onClose={closePanel}
+          onSelectMonth={timeline.selectMonth}
+          onSelectYear={timeline.selectYear}
+          onSelectDay={timeline.selectDay}
+          onClearFilter={timeline.clearPeriodFilter}
         />
       )}
     </div>
