@@ -111,6 +111,7 @@ router.post('/', (req, res, next) => {
     next();
   }
 }, async (req, res) => {
+  let zipPath: string | undefined;
   try {
     const parsed = confirmBodySchema.safeParse(req.body);
     if (!parsed.success && !req.file) {
@@ -118,7 +119,6 @@ router.post('/', (req, res, next) => {
       return;
     }
     const myName = normalizeTextEncoding(parsed.success ? parsed.data.myName : ((req.body.myName as string) || 'Erik'));
-    let zipPath: string;
     let originalFilename: string;
 
     const uploadToken = parsed.success ? parsed.data.uploadToken : undefined;
@@ -147,8 +147,12 @@ router.post('/', (req, res, next) => {
     }
 
     const chatId = await processZip(zipPath, originalFilename, myName);
+    // Clean up the ZIP file after successful processing
+    try { fs.unlinkSync(zipPath); } catch { /* ignore */ }
     res.json({ chatId, message: 'Chat imported successfully' });
   } catch (err: any) {
+    // Clean up the ZIP file on error too
+    if (zipPath) try { fs.unlinkSync(zipPath); } catch { /* ignore */ }
     console.error('Upload error:', err);
     res.status(500).json({ error: err.message || 'Failed to process upload' });
   }
