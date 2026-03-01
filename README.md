@@ -54,6 +54,31 @@ npm run build
 npm start
 ```
 
+## Deploy em Alpine LXC (produção)
+
+Fluxo esperado: `git clone` dentro do container, executar script, e o app já fica rodando via OpenRC.
+
+```bash
+git clone <URL_DO_REPO>
+cd whatsapp-chat-parser
+chmod +x scripts/deploy-alpine-lxc.sh
+sudo ./scripts/deploy-alpine-lxc.sh
+```
+
+Com porta customizada:
+
+```bash
+PORT=8080 sudo ./scripts/deploy-alpine-lxc.sh
+```
+
+Comandos úteis de operação:
+
+```bash
+rc-service whatsapp-chat-parser status
+rc-service whatsapp-chat-parser restart
+tail -f /var/log/whatsapp-chat-parser.log /var/log/whatsapp-chat-parser.err
+```
+
 ## Estrutura do projeto
 
 ```
